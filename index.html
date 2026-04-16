@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Voice Health AI</title>
+</head>
+<body>
+
+<h2>Voice Health Detection</h2>
+
+<button onclick="start()">Start</button>
+<button onclick="stop()">Stop</button>
+
+<h3 id="output">Waiting...</h3>
+
+<script>
+let recorder = null;
+let chunks = [];
+let stream = null;
+let stopTimer = null;
+
+async function start() {
+    if (recorder && recorder.state === "recording") {
+        return;
+    }
+
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+        document.getElementById("output").innerText = "Microphone access denied.";
+        return;
+    }
+
+    recorder = new MediaRecorder(stream);
+
+    recorder.ondataavailable = e => {
+        if (e.data && e.data.size > 0) {
+            chunks.push(e.data);
+        }
+    };
+
+    recorder.onstop = async () => {
+        if (!chunks.length) {
+            document.getElementById("output").innerText = "No audio recorded.";
+            recorder = null;
+            return;
+        }
+
+        const blob = new Blob(chunks, { type: "audio/wav" });
+        chunks = [];
+
+        const fd = new FormData();
+        fd.append("file", blob, "audio.wav");
+
+        try {
+            const res = await fetch("http://127.0.0.1:8000/predict", {
+                method: "POST",
+                body: fd
+            });
+
+            if (!res.ok) {
+                const error = await res.json();
+                document.getElementById("output").innerText = `Error: ${error.detail || res.statusText}`;
+                return;
+            }
+
+            const data = await res.json();
+            document.getElementById("output").innerText =
+                `Prediction: ${data.prediction} (${data.confidence}%)\nRisk: ${data.risk_level}\nAdvice: ${data.advice}`;
+        } catch (err) {
+            document.getElementById("output").innerText = `Error: ${err.message}`;
+        } finally {
+            recorder = null;
+        }
+    };
+
+    recorder.start();
+    document.getElementById("output").innerText = "Recording...";
+
+    stopTimer = setTimeout(() => {
+        if (recorder && recorder.state === "recording") {
+            recorder.stop();
+        }
+    }, 3000);
+}
+
+function stop() {
+    if (stopTimer) {
+        clearTimeout(stopTimer);
+        stopTimer = null;
+    }
+    if (recorder && recorder.state === "recording") {
+        recorder.stop();
+    }
+    if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+    }
+}
+</script>
+
+</body>
+</html>
